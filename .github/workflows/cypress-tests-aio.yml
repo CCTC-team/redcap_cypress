@@ -60,6 +60,12 @@ env:
   IMAGE_NAME: cctc-team/redcap_cypress/cypress-runner-aio
   # Keep in lockstep with the cypress/included base tag in cypress_runner/Dockerfile.
   RUNNER_TAG: "15.10.0"
+  # Suite release this run belongs to. Reports publish to <REDCap>_<SUITE_VERSION>/
+  # on Pages, so a released suite's report is never rebuilt by a later run. Bump
+  # it (e.g. cctc_v1.2.1 -> cctc_v1.2.2) as soon as the current value is released;
+  # until then re-runs rebuild this version's folder, which is what we want.
+  # The pre-suffix folder 17.5.9/ is the frozen 17.5.9 Go-Live report (cctc_v1.2.0).
+  SUITE_VERSION: "cctc_v1.2.1"
 
 jobs:
   # Build + push the runner image from THIS commit, then hand its immutable
@@ -349,8 +355,16 @@ jobs:
             echo "::warning::Resolved version '$v' has unexpected characters; using 'unknown'."
             v="unknown"
           fi
+          # SUITE_VERSION is also a path segment; unlike the REDCap version it is
+          # ours to get right, so a malformed value fails the job instead of
+          # falling back to a shared folder that could overwrite another report.
+          if ! printf '%s' "${SUITE_VERSION}" | grep -qE '^[0-9A-Za-z._-]+$'; then
+            echo "::error::SUITE_VERSION='${SUITE_VERSION}' is empty or malformed — refusing to publish."
+            exit 1
+          fi
           echo "redcap_version=$v" >> "$GITHUB_OUTPUT"
-          echo "Publishing report for REDCap $v"
+          echo "report_key=${v}_${SUITE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Publishing report for REDCap $v, suite ${SUITE_VERSION}"
 
       - name: Restore accumulated site
         run: |
@@ -390,7 +404,7 @@ jobs:
       - name: Merge shards into this version's HTML report
         run: |
           shopt -s nullglob globstar
-          VER="${{ steps.ver.outputs.redcap_version }}"
+          VER="${{ steps.ver.outputs.report_key }}"
           VDIR="site/${VER}"
           # Rebuild this version's folder from just this run's output, so a
           # re-run can't leave stale files behind (e.g. from an older report layout).
@@ -415,8 +429,8 @@ jobs:
             npx --yes mochawesome-merge@5.1.1 collected/*/json/*.json -o collected/combined.json
             npx --yes mochawesome-report-generator@6.3.2 collected/combined.json \
               --reportDir "${VDIR}" --reportFilename "redcap_v${VER}" --inline \
-              --reportTitle "REDCap Cypress (AIO) — redcap_v${VER}" \
-              --reportPageTitle "REDCap Cypress (AIO) redcap_v${VER}"
+              --reportTitle "REDCap Cypress (AIO) — REDCap ${{ steps.ver.outputs.redcap_version }}, suite ${SUITE_VERSION}" \
+              --reportPageTitle "REDCap Cypress (AIO) ${VER}"
           fi
           # Folder-level redirect so the bare /<ver>/ URL resolves to the versioned file.
           printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=redcap_v%s.html">' \
@@ -424,14 +438,16 @@ jobs:
 
       - name: Build version index
         run: |
-          # REDCap versions have no 'v' prefix (e.g. 15.5.36); sort -Vr orders newest first.
+          # Folders are <REDCap>_<suite> (e.g. 17.5.9_cctc_v1.2.1), plus older bare
+          # REDCap-version folders (e.g. 17.5.9) from before SUITE_VERSION existed.
+          # No 'v' prefix on the REDCap part, so sort -Vr orders newest first.
           cd site
           versions=$(find . -maxdepth 1 -type d \( -name '[0-9]*' -o -name 'unknown' \) -printf '%f\n' 2>/dev/null | sort -Vr)
           latest=$(echo "$versions" | grep -v '^unknown$' | head -n1)
           {
             echo '<!doctype html><meta charset="utf-8">'
-            echo '<title>REDCap Cypress (AIO) — test reports by REDCap version</title>'
-            echo '<h1>REDCap Cypress (AIO) — combined reports by REDCap version</h1><ul>'
+            echo '<title>REDCap Cypress (AIO) — test reports by REDCap version and suite release</title>'
+            echo '<h1>REDCap Cypress (AIO) — combined reports by REDCap version and suite release</h1><ul>'
             for v in $versions; do
               tag=""; [ "$v" = "$latest" ] && tag=" (latest)"
               echo "<li><a href=\"./${v}/redcap_v${v}.html\">${v}${tag}</a></li>"
@@ -449,7 +465,7 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "Publish REDCap ${{ steps.ver.outputs.redcap_version }} report" || echo "nothing to commit"
+          git commit -q -m "Publish ${{ steps.ver.outputs.report_key }} report" || echo "nothing to commit"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pages-store
           rm -rf .git   # don't ship git metadata to the Pages artifact
 
