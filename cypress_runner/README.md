@@ -79,7 +79,8 @@ The runner then:
    path (the same version-decoupled trick it uses for the install SQL). The
    preprocessor finds the module's specs and step definitions in place:
    - features → `specPattern` `../redcap_source/modules/*/automated_tests/**/*.feature`
-   - step defs → `../redcap_source/modules/*/automated_tests/step_definitions/*.js`
+   - step defs → `../[filepart]/step_definitions/**`, which loads only the running
+     feature's own module step definitions (plus the central `cypress/support/step_definitions/`)
 2. Symlinks the project's `node_modules` up onto `redcap_source` so a module's own
    step defs resolve their `require('@badeball/cypress-cucumber-preprocessor')` (and
    any other dep) **in place** — that path is outside the project tree, so without
