@@ -229,7 +229,9 @@ Validated feature tests for REDCap LTS are maintained by the Regulatory & Softwa
 
 CCTC has automated and validated additional feature tests beyond the official set. Additional step definitions supporting these tests are in:
 - `cypress/support/step_definitions/noncore.js`
-- `cypress/support/step_definitions/external_module.js`
+- `cypress/support/step_definitions/external_module.js`: only the two To-Do List steps that every EM shares
+
+Each External Module keeps its own step definitions in its repo, under `automated_tests/step_definitions/`. The `../[filepart]/step_definitions/**` pattern in `package.json` loads them only for that module's features.
 
 Check the [CCTC Releases Page](https://github.com/CCTC-team/redcap_rsvc/releases) to see available REDCap versions. Older versions are in the [retired repo](https://github.com/CCTC-team/redcap_rsvc_retired/releases).
 
