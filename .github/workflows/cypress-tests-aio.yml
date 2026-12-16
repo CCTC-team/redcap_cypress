@@ -503,6 +503,23 @@ jobs:
         with:
           path: site
 
+      # deploy-pages looks the artifact up by name straight away and does not retry. The run's artifact list can
+      # lag the upload, so a deploy started milliseconds later sometimes finds nothing and fails with
+      # 'No artifacts named "github-pages" were found' (seen in source_data_verification runs 49568536381 and
+      # 49817946603). Wait until it is listed.
+      - name: Wait for the Pages artifact to be listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 30); do
+            n=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?name=github-pages" \
+                  --jq '.total_count' 2>/dev/null || echo 0)
+            if [ "${n:-0}" -ge 1 ]; then echo "github-pages artifact listed (attempt $attempt)"; exit 0; fi
+            echo "github-pages artifact not listed yet (attempt $attempt); waiting..."; sleep 2
+          done
+          # let deploy-pages try anyway and report its own error
+          echo "::warning::github-pages artifact still not listed after 60 seconds"
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
