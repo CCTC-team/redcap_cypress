@@ -389,7 +389,7 @@ The `redcap-aio` and `cypress-runner-aio` images must target the **same REDCap v
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `CYPRESS_MAX_ATTEMPTS` | `3` | Max retry attempts per failed spec |
-| `CYPRESS_STALL_MS` | `3600000` | Watchdog: abort the run if no spec report is written for the interval |
+| `CYPRESS_STALL_MS` | `3600000` | Watchdog: if no spec report is written for the interval, kill the hung Cypress and retry the specs that did not finish (counts as an attempt). Without a spec list, abort the run instead. Keep it above the slowest spec (B.4.8.0300, ~48 min) |
 | `RUNNER_BROWSER` | `chromium` | Browser used for headless runs |
 
 ### Required repository secrets

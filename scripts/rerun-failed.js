@@ -190,6 +190,11 @@ process.on('unhandledRejection', (reason) => {
     console.warn(`  ${(reason && (reason.message || String(reason))).split('\n')[0]}`)
     return
   }
+  if (Date.now() < stallRecoveryUntil) {
+    // The Cypress run the watchdog just killed can leave promises that reject late.
+    console.warn(`Ignoring a rejection from the killed Cypress run: ${(reason && (reason.message || String(reason))).split('\n')[0]}`)
+    return
+  }
   console.error('Unhandled rejection:', reason)
   process.exit(1)
 })
@@ -211,11 +216,77 @@ function runWithCosmeticDetection(cypressPromise) {
 }
 
 // Watchdog: if no spec report is written for STALL_MS ms, assume Cypress
-// is hung (network stall to dashboard, Chrome freeze, etc.) and exit so
-// the workflow can move to artifact-upload steps instead of burning the
-// 350-min step timeout. Reports for already-completed specs remain on disk.
+// is hung (network stall to dashboard, Chrome freeze, etc.). When this attempt
+// was given an explicit spec list, kill the hung Cypress processes and hand the
+// specs that wrote no report (the hung one and any not yet started) back to the
+// retry loop: the eConsent PDF-viewer stall (C.3.24.0605, runs 49835393167 and
+// 50035129645) used to end the whole shard, leaving the specs after it untested.
+// Without a spec list we cannot tell what is left, so exit as before and let the
+// workflow move on to artifact upload instead of burning the 350-min step
+// timeout. Reports for already-completed specs remain on disk either way.
+// STALL_MS must stay above the slowest spec (B.4.8.0300 takes ~48 min), because
+// the only progress signal is a spec's report, written when the spec ends.
 let watchdogTimer = null
 let lastProgressTs = Date.now()
+// Set while killing a hung Cypress: its dangling internal promises may reject
+// afterwards, and that must not end the whole process.
+let stallRecoveryUntil = 0
+
+// PIDs of every process below rootPid (Linux /proc; empty elsewhere).
+function descendantPids(rootPid) {
+  const children = new Map()
+  let entries = []
+  try { entries = fs.readdirSync('/proc') } catch { return [] }
+  for (const e of entries) {
+    if (!/^\d+$/.test(e)) continue
+    let stat
+    try { stat = fs.readFileSync(`/proc/${e}/stat`, 'utf8') } catch { continue }
+    // Field 4 is the parent PID; the command name (field 2) can contain spaces and
+    // parentheses, so parse after its closing ')'.
+    const ppid = parseInt(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1], 10)
+    if (!children.has(ppid)) children.set(ppid, [])
+    children.get(ppid).push(parseInt(e, 10))
+  }
+  const out = []
+  const queue = [rootPid]
+  while (queue.length) {
+    for (const c of children.get(queue.shift()) || []) {
+      out.push(c)
+      queue.push(c)
+    }
+  }
+  return out
+}
+
+// Kill everything cypress.run() started (the Cypress app, the browser, Xvfb), so
+// the next attempt starts clean. A left-over Xvfb lock file is harmless:
+// @cypress/xvfb moves on to the next free display number.
+function killCypressProcesses() {
+  const pids = descendantPids(process.pid)
+  for (const pid of pids) {
+    try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
+  }
+  console.error(`Killed ${pids.length} Cypress process(es).`)
+}
+
+// Basenames of the specs that wrote a report since `snapshot`, i.e. that ran to
+// the end in this attempt (passed or failed).
+function specsWithReports(snapshot) {
+  const done = new Set()
+  if (!fs.existsSync(REPORT_DIR)) return done
+  for (const f of fs.readdirSync(REPORT_DIR)) {
+    if (!f.endsWith('.json')) continue
+    const fullPath = path.join(REPORT_DIR, f)
+    const prev = snapshot[f]
+    if (prev !== undefined && fs.statSync(fullPath).mtimeMs <= prev) continue
+    try {
+      const report = JSON.parse(fs.readFileSync(fullPath, 'utf8'))
+      const fullFile = report.results && report.results[0] && report.results[0].fullFile
+      if (fullFile) done.add(path.basename(fullFile))
+    } catch { /* unparseable: treat as not finished */ }
+  }
+  return done
+}
 
 function latestReportMtime() {
   if (!fs.existsSync(REPORT_DIR)) return 0
@@ -228,23 +299,34 @@ function latestReportMtime() {
   return max
 }
 
-function startWatchdog() {
+// Resolves with { __stalled: true } when Cypress stalls and `canRecover` is set
+// (runSpecs then kills Cypress and retries); otherwise exits the process, as before.
+function startWatchdog(canRecover) {
   const stallMs = parseInt(process.env.CYPRESS_STALL_MS || '900000', 10) // 15 min
   if (watchdogTimer) clearInterval(watchdogTimer)
   lastProgressTs = Date.now()
   let lastSeenMtime = latestReportMtime()
-  watchdogTimer = setInterval(() => {
-    const now = Date.now()
-    const m = latestReportMtime()
-    if (m > lastSeenMtime) {
-      lastSeenMtime = m
-      lastProgressTs = now
-    }
-    if (now - lastProgressTs > stallMs) {
-      console.error(`\n=== WATCHDOG: no new spec report for ${Math.round(stallMs/60000)} min — Cypress appears hung. Forcing exit so workflow can proceed to artifact upload. ===`)
-      process.exit(2)
-    }
-  }, 60000).unref() // .unref so it doesn't keep the event loop alive on its own
+  return new Promise(resolve => {
+    watchdogTimer = setInterval(() => {
+      const now = Date.now()
+      const m = latestReportMtime()
+      if (m > lastSeenMtime) {
+        lastSeenMtime = m
+        lastProgressTs = now
+      }
+      if (now - lastProgressTs > stallMs) {
+        const mins = Math.round(stallMs / 60000)
+        if (canRecover) {
+          console.error(`\n=== WATCHDOG: no new spec report for ${mins} min — Cypress appears hung. Killing it and retrying the specs that did not finish. ===`)
+          stopWatchdog()
+          resolve({ __stalled: true })
+          return
+        }
+        console.error(`\n=== WATCHDOG: no new spec report for ${mins} min — Cypress appears hung. Forcing exit so workflow can proceed to artifact upload. ===`)
+        process.exit(2)
+      }
+    }, Math.min(60000, Math.max(1000, Math.floor(stallMs / 4)))).unref() // .unref so it doesn't keep the event loop alive on its own
+  })
 }
 
 function stopWatchdog() {
@@ -311,9 +393,31 @@ async function runSpecs(specs, attempt) {
 
   const reportSnapshot = snapshotReportMtimes()
 
-  startWatchdog()
-  const outcome = await runWithCosmeticDetection(cypress.run(opts))
+  const canRecover = !!(specs && specs.length)
+  const stalled = startWatchdog(canRecover)
+  const outcome = await Promise.race([runWithCosmeticDetection(cypress.run(opts)), stalled])
   stopWatchdog()
+
+  // Case (4): the watchdog saw no new report for STALL_MS. Kill the hung Cypress
+  // and retry every spec that wrote no report this attempt (the hung one plus any
+  // not yet started), along with the ones that finished with failures.
+  if (outcome.__stalled) {
+    stallRecoveryUntil = Date.now() + 5 * 60000
+    killCypressProcesses()
+    renameReports()
+    const done = specsWithReports(reportSnapshot)
+    const unfinished = specs.filter(s => !done.has(path.basename(s)))
+    const failedDone = readFailedSpecsFromReports(reportSnapshot)
+    console.error(`${unfinished.length} spec(s) did not finish and will be retried:`)
+    unfinished.forEach(s => console.error('  -', s))
+    const seen = new Set()
+    return [...failedDone, ...unfinished].filter(s => {
+      const b = path.basename(s)
+      if (seen.has(b)) return false
+      seen.add(b)
+      return true
+    })
+  }
 
   // Case (3): cypress.run() never resolved because the post-run
   // afterSpecHandler crash left its internal promise chain dangling. The signal handler caught
