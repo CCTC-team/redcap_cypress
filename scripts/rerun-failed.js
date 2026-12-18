@@ -162,13 +162,17 @@ function readFailedSpecsFromReports(snapshot) {
 }
 
 // rctf's afterSpecHandler can throw `Unexpected state in afterSpecHandler`
-// *after* all specs have completed and written their reports. Depending on
-// how Cypress catches it, this surfaces as one of:
+// after a spec has completed and written its report. Depending on how Cypress
+// catches it, this surfaces as one of:
 //   1. cypress.run() resolves with {status:'failed', message}
 //   2. cypress.run() rejects with an Error
 //   3. an unhandled promise rejection emitted by the event loop *after*
 //      cypress.run() has already resolved with normal results
-// All three are cosmetic — the test results are already on disk.
+// It is cosmetic for the specs that finished: their results are already on disk.
+// But the handler runs after EVERY spec, so the crash can also end the run early
+// and leave later specs unrun. specsToRetryAfterCrash() picks those up.
+// In Cypress 15.10 a crash part-way through normally shows up as a hang instead, which
+// the watchdog below recovers from. These three paths are the fallback.
 // (The sibling `'totalFailed' in undefined` crash from a dropped `results`
 // arg in after:run was fixed upstream in rctf cctc_v1.0.0, which forwards
 // results to afterRunHandler, so it's no longer detected here.)
@@ -188,7 +192,7 @@ let cosmeticCrashSignal = null
 process.on('unhandledRejection', (reason) => {
   if (isCosmeticCrash(reason)) {
     cosmeticCrashSignal = reason
-    console.warn('Cosmetic post-run rctf/cucumber rejection detected (specs already wrote reports):')
+    console.warn('Known rctf/cucumber afterSpecHandler rejection detected (finished specs already wrote reports):')
     console.warn(`  ${(reason && (reason.message || String(reason))).split('\n')[0]}`)
     return
   }
@@ -230,7 +234,7 @@ function runWithCosmeticDetection(cypressPromise) {
 // the only progress signal is a spec's report, written when the spec ends.
 let watchdogTimer = null
 let lastProgressTs = Date.now()
-// Set while killing a hung Cypress: its dangling internal promises may reject
+// Set while killing a hung or crashed Cypress: its dangling internal promises may reject
 // afterwards, and that must not end the whole process.
 let stallRecoveryUntil = 0
 
@@ -290,6 +294,25 @@ function specsWithReports(snapshot) {
     } catch { /* unparseable: treat as not finished */ }
   }
   return done
+}
+
+// After an afterSpecHandler crash: the specs that failed, plus the ones that wrote
+// no report because the run ended before they finished. Without the second group
+// they would count as passed although they never ran.
+function specsToRetryAfterCrash(specs, snapshot) {
+  const failed = readFailedSpecsFromReports(snapshot)
+  const done = specsWithReports(snapshot)
+  // Only real files can be matched to a report. A glob, or no list at all, can't.
+  const files = (specs || []).filter(s => fs.existsSync(s) && fs.statSync(s).isFile())
+  if (!specs || !specs.length || files.length < specs.length) {
+    console.warn('WARNING: not every spec was given as an exact file path, so specs that never ran because of this crash cannot be detected. Check the number of specs in the report.')
+  }
+  const unfinished = files.filter(s => !done.has(path.basename(s)))
+  if (unfinished.length) {
+    console.error(`${unfinished.length} spec(s) have no report from this attempt and will be treated as failed:`)
+    unfinished.forEach(s => console.error('  -', s))
+  }
+  return [...failed, ...unfinished]
 }
 
 function latestReportMtime() {
@@ -424,13 +447,16 @@ async function runSpecs(specs, attempt) {
     })
   }
 
-  // Case (3): cypress.run() never resolved because the post-run
+  // Case (3): cypress.run() never resolved because the
   // afterSpecHandler crash left its internal promise chain dangling. The signal handler caught
-  // the unhandled rejection; treat the run as complete and read disk.
+  // the unhandled rejection; treat the run as over and read disk. Cypress may still be
+  // alive, so kill it first: it must not overlap with the next attempt.
   if (outcome.__cosmetic) {
     console.warn('Bypassing hung cypress.run(); reading per-spec results from disk to determine retries.')
+    stallRecoveryUntil = Date.now() + 5 * 60000
+    killCypressProcesses()
     renameReports()
-    return readFailedSpecsFromReports(reportSnapshot)
+    return specsToRetryAfterCrash(specs, reportSnapshot)
   }
 
   // Case (2): cypress.run() rejected. Cosmetic crash → disk fallback;
@@ -439,9 +465,9 @@ async function runSpecs(specs, attempt) {
     if (isCosmeticCrash(outcome.__error)) {
       console.warn('cypress.run() rejected with a known post-run rctf/cucumber error:')
       console.warn(`  ${(outcome.__error.message || String(outcome.__error)).split('\n')[0]}`)
-      console.warn('Specs already completed; reading per-spec results from disk to determine retries.')
+      console.warn('Reading per-spec results from disk to determine retries.')
       renameReports()
-      return readFailedSpecsFromReports(reportSnapshot)
+      return specsToRetryAfterCrash(specs, reportSnapshot)
     }
     throw outcome.__error
   }
@@ -453,9 +479,9 @@ async function runSpecs(specs, attempt) {
     if (isCosmeticCrash(results)) {
       console.warn('Cypress reported a post-run config crash (known rctf/cucumber issue):')
       console.warn(`  ${(results.message || '').split('\n')[0]}`)
-      console.warn('Specs already completed; reading per-spec results from disk to determine retries.')
+      console.warn('Reading per-spec results from disk to determine retries.')
       renameReports()
-      return readFailedSpecsFromReports(reportSnapshot)
+      return specsToRetryAfterCrash(specs, reportSnapshot)
     }
     console.error('Cypress runner failed to start:', results.message)
     return null
