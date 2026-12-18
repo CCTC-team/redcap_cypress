@@ -54,13 +54,13 @@ instead reproduces how the GitHub `cypress-tests-aio.yml` workflow runs the spec
 * runs each shard through `npm run test:retry-failed` — the same wrapper CI uses
   (up to 3 attempts per failed spec, with the stall watchdog).
 
-CI splits the suite into 8 shards, but this script defaults to 4. Set
-`SHARD_TOTAL=8` to get the same specs per shard as CI:
+It uses the same 8 shards as CI by default:
 
 ```sh
-SHARD_TOTAL=8 ./docker_bin/cypress-runner/run-ci.sh 3    # only CI's shard 3
-SHARD_TOTAL=8 ./docker_bin/cypress-runner/run-ci.sh 2 4  # CI's shards 2 and 4
-SHARD_TOTAL=8 ./docker_bin/cypress-runner/run-ci.sh      # all 8 shards, sequential
+./docker_bin/cypress-runner/run-ci.sh 3          # only shard 3
+./docker_bin/cypress-runner/run-ci.sh 2 4        # shards 2 and 4
+./docker_bin/cypress-runner/run-ci.sh            # all 8 shards, one at a time
+SHARD_TOTAL=4 ./docker_bin/cypress-runner/run-ci.sh 1    # a different split
 FORCE_NPM_CI=1 ./docker_bin/cypress-runner/run-ci.sh  # fresh dep install
 INCLUDE_MODULES=1 ./docker_bin/cypress-runner/run-ci.sh  # include EM specs
 ```
@@ -71,18 +71,11 @@ How it differs from CI:
   its 8 shards in parallel, each on its own machine with its own REDCap container.
 * Specs come from your local `redcap_rsvc/`, not the version pinned in
   `package-lock.json`, so the list can differ from CI's.
-* The stall watchdog waits 30 minutes (`CYPRESS_STALL_MS`), against 60 in CI. A spec
-  that legitimately takes longer, such as B.4.8.0300 (about 48 minutes in CI), can be
-  killed and retried here.
 * Spec set is **core-only** (`redcap_rsvc` A–D + `cypress/features`) via
   [`list-core-specs.js`](list-core-specs.js), matching CI's runner image,
   which has no EM modules. Your local `redcap_source/modules` would otherwise add
   ~183 EM specs and shift the slicing. Set `INCLUDE_MODULES=1` to use the real
   `scripts/list-specs.js` instead.
-
-> **`PARALLEL=1` no longer works.** It starts a separate REDCap stack per shard using
-> `redcap_docker/shard-stack.sh`, which was removed from CCTC_REDCap_Docker along with
-> the old multi-container stack.
 
 ## Environment knobs
 
@@ -92,7 +85,7 @@ How it differs from CI:
 | `FORCE_NPM_CI` | `0` | `1` forces a fresh `npm ci` even if deps are already present. |
 | `REDCAP_CONTAINER` | `CCTC_REDCap_Docker` | REDCap container to test against. |
 | `MYSQL_CONTAINER` | `REDCAP_CONTAINER` | Container running the database, if it's a different one. |
-| `SHARD_TOTAL` | `4` | Number of shards (`run-ci.sh` only). CI uses 8. |
+| `SHARD_TOTAL` | `8` | Number of shards (`run-ci.sh` only). CI also uses 8. |
 | `INCLUDE_MODULES` | `0` | `1` adds the EM specs (`run-ci.sh` only). |
 
 Linux `node_modules` live in the named Docker volume `cctc_cypress_node_modules`
