@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 const cypress = require('cypress')
+const { spawnSync } = require('child_process')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 
 const MAX_ATTEMPTS = parseInt(process.env.CYPRESS_MAX_ATTEMPTS || '3', 10)
@@ -258,9 +260,11 @@ function descendantPids(rootPid) {
   return out
 }
 
-// Kill everything cypress.run() started (the Cypress app, the browser, Xvfb), so
-// the next attempt starts clean. A left-over Xvfb lock file is harmless:
-// @cypress/xvfb moves on to the next free display number.
+// Kill everything cypress.run() started (the Cypress app, the browser, Xvfb). This
+// leaves the Cypress module in this process unusable: DISPLAY still points at the
+// killed Xvfb, and @cypress/xvfb still believes it is running. So the next attempt
+// must run in a new process (see runAttempt). There, the left-over Xvfb lock file is
+// harmless: @cypress/xvfb moves on to the next free display number.
 function killCypressProcesses() {
   const pids = descendantPids(process.pid)
   for (const pid of pids) {
@@ -346,6 +350,7 @@ function parseArgs(argv) {
     else if (a === '--config') out.config = argv[++i]
     else if (a === '--env') out.env = argv[++i]
     else if (a === '--config-file') out.configFile = argv[++i]
+    else if (a === '--attempt-file') out.attemptFile = argv[++i] // internal, see runAttempt
   }
   return out
 }
@@ -463,6 +468,43 @@ async function runSpecs(specs, attempt) {
     .map(r => r.spec.relative)
 }
 
+// Run one attempt in its own Node process and return what runSpecs() returned there.
+// A stalled attempt ends with its Cypress processes killed, which leaves stale state
+// behind in the process that started them (see killCypressProcesses). Run 50076209040
+// retried in the same process, and Cypress died with "Missing X server or $DISPLAY".
+// The spec list and the result travel through a temporary JSON file.
+function runAttempt(specs, attempt) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rerun-failed-'))
+  const attemptFile = path.join(dir, 'attempt.json')
+  let exitCode
+  try {
+    fs.writeFileSync(attemptFile, JSON.stringify({ specs, attempt }))
+    const child = spawnSync(
+      process.execPath,
+      [__filename, ...process.argv.slice(2), '--attempt-file', attemptFile],
+      { stdio: 'inherit' },
+    )
+    if (child.error) throw child.error
+    const { failed } = JSON.parse(fs.readFileSync(attemptFile, 'utf8'))
+    if (child.status === 0 && failed !== undefined) return failed
+    // The attempt ended without a result (an unexpected error, or a stall without a
+    // spec list) and has already logged why. Stop with its exit code.
+    if (child.signal) console.error(`Attempt ${attempt} was killed by ${child.signal}`)
+    exitCode = child.status || 1
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+  process.exit(exitCode)
+}
+
+// The child side of runAttempt().
+async function attemptMain(attemptFile) {
+  const { specs, attempt } = JSON.parse(fs.readFileSync(attemptFile, 'utf8'))
+  const failed = await runSpecs(specs, attempt)
+  fs.writeFileSync(attemptFile, JSON.stringify({ failed }))
+  process.exit(0)
+}
+
 async function main() {
   let attempt = 1
   if (initialSpec) {
@@ -470,13 +512,13 @@ async function main() {
   } else {
     console.log(`\n=== Attempt ${attempt}: running all specs ===`)
   }
-  let failed = await runSpecs(initialSpec, attempt)
+  let failed = runAttempt(initialSpec, attempt)
 
   while (failed && failed.length > 0 && attempt < MAX_ATTEMPTS) {
     attempt++
     console.log(`\n=== Attempt ${attempt}: rerunning ${failed.length} failed spec(s) ===`)
     failed.forEach(s => console.log('  -', s))
-    failed = await runSpecs(failed, attempt)
+    failed = runAttempt(failed, attempt)
   }
 
   // Collapse any duplicate per-spec reports so the merged HTML shows exactly one
@@ -500,7 +542,8 @@ async function main() {
   process.exit(0)
 }
 
-main().catch(err => {
+const entry = cliArgs.attemptFile ? attemptMain(cliArgs.attemptFile) : main()
+entry.catch(err => {
   console.error('Unexpected error:', err)
   process.exit(1)
 })
