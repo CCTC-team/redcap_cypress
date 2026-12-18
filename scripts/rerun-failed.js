@@ -238,20 +238,38 @@ let lastProgressTs = Date.now()
 // afterwards, and that must not end the whole process.
 let stallRecoveryUntil = 0
 
-// PIDs of every process below rootPid (Linux /proc; empty elsewhere).
-function descendantPids(rootPid) {
-  const children = new Map()
-  let entries = []
-  try { entries = fs.readdirSync('/proc') } catch { return [] }
+// [pid, parent pid] of every running process: from /proc on Linux (the CI runner image
+// may not have ps), and from ps elsewhere, such as macOS.
+function listProcesses() {
+  let entries
+  try { entries = fs.readdirSync('/proc') } catch {
+    const ps = spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' })
+    if (ps.error || ps.status !== 0) {
+      console.warn('Could not list processes with ps, so a hung Cypress may still be running. Close it by hand.')
+      return []
+    }
+    return ps.stdout.trim().split('\n')
+      .map(line => line.trim().split(/\s+/).map(Number))
+      .filter(([pid]) => pid !== ps.pid) // ps lists itself
+  }
+  const out = []
   for (const e of entries) {
     if (!/^\d+$/.test(e)) continue
     let stat
     try { stat = fs.readFileSync(`/proc/${e}/stat`, 'utf8') } catch { continue }
     // Field 4 is the parent PID; the command name (field 2) can contain spaces and
     // parentheses, so parse after its closing ')'.
-    const ppid = parseInt(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1], 10)
+    out.push([parseInt(e, 10), parseInt(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1], 10)])
+  }
+  return out
+}
+
+// PIDs of every process below rootPid.
+function descendantPids(rootPid) {
+  const children = new Map()
+  for (const [pid, ppid] of listProcesses()) {
     if (!children.has(ppid)) children.set(ppid, [])
-    children.get(ppid).push(parseInt(e, 10))
+    children.get(ppid).push(pid)
   }
   const out = []
   const queue = [rootPid]
