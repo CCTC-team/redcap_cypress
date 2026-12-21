@@ -59,6 +59,12 @@ RUN sed -i "s/const container = 'redcap-app'/const container = process.env.CYPRE
 # rctf:get_step_features is NOT run -- it's only for rctf's own self-tests).
 # Use `npm ci` (never redcap_rsvc:install/clean, which deletes package-lock.json
 # and triggers the esbuild crash).
+#
+# RSVC_REF (optional build arg): a CCTC-team/redcap_rsvc branch, tag or commit to
+# bake in place of the version package-lock.json pins. It is for one-off CI runs
+# of a feature that is not in a tagged rsvc yet (the workflow's `rsvc_ref` input).
+# Blank = the locked version, exactly as before. The lock file is not changed.
+ARG RSVC_REF=""
 RUN --mount=type=ssh --mount=type=secret,id=gh_pat \
     set -eu; \
     mkdir -p -m 0700 /root/.ssh; \
@@ -73,6 +79,15 @@ RUN --mount=type=ssh --mount=type=secret,id=gh_pat \
       git config --global url."https://x-access-token:${tok}@github.com/".insteadOf "git@github.com:"; \
     fi; \
     npm ci; \
+    if [ -n "${RSVC_REF}" ]; then \
+      echo "Replacing the locked redcap_rsvc with CCTC-team/redcap_rsvc at ${RSVC_REF}"; \
+      rm -rf node_modules/redcap_rsvc; \
+      git clone -q git@github.com:CCTC-team/redcap_rsvc.git node_modules/redcap_rsvc; \
+      git -C node_modules/redcap_rsvc checkout -q --detach "origin/${RSVC_REF}" 2>/dev/null \
+        || git -C node_modules/redcap_rsvc checkout -q --detach "${RSVC_REF}"; \
+      git -C node_modules/redcap_rsvc log -1 --format='redcap_rsvc baked at %H %s'; \
+      rm -rf node_modules/redcap_rsvc/.git; \
+    fi; \
     npm run redcap_rsvc:move_files; \
     rm -f /root/.gitconfig   # never bake the token into the image layer
 
