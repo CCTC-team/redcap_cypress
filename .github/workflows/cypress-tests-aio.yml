@@ -109,7 +109,6 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=${{ env.RUNNER_TAG }}
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ steps.imageref.outputs.short }}
 
@@ -131,6 +130,7 @@ jobs:
           provenance: false
 
       - name: Prune old image versions
+        if: false  # TEMP: don't prune shared runner images from a throwaway build
         uses: actions/delete-package-versions@v5
         with:
           package-name: 'redcap_cypress/cypress-runner-aio'
@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1]  # TEMP: single-feature run for B.4.9.0200 (throwaway branch)
     permissions:
       contents: read
       packages: read
@@ -245,8 +245,6 @@ jobs:
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "${PWD}/results:/work/redcap_cypress/cypress/results" \
             -v "${PWD}/screenshots:/work/redcap_cypress/cypress/screenshots" \
-            -e SHARD_INDEX="${SHARD_INDEX}" \
-            -e SHARD_TOTAL="${SHARD_TOTAL}" \
             -e CYPRESS_MYSQL_CONTAINER="${REDCAP_CONTAINER}" \
             -e CYPRESS_REDCAP_CONTAINER="${REDCAP_CONTAINER}" \
             -e CYPRESS_baseUrl="https://localhost:8443" \
@@ -254,7 +252,8 @@ jobs:
             -e CYPRESS_MAX_ATTEMPTS=3 \
             -e CYPRESS_prettyEnabled=true \
             -e CYPRESS_STALL_MS=3600000 \
-            "${RUNNER_IMAGE}"
+            "${RUNNER_IMAGE}" \
+            --spec "redcap_rsvc/Feature Tests/B/Branching Logic_9/B.4.9.0200. - Branching Logic with Repeating Instruments and Events.feature"
 
       - name: Reclaim results ownership
         if: always()
@@ -297,7 +296,7 @@ jobs:
   # concatenating their per-spec JSON yields the full suite.
   publish-report:
     needs: cypress-tests
-    if: always()
+    if: false  # TEMP: never publish a single-feature run
     runs-on: ubuntu-24.04
     permissions:
       contents: write   # force-push the accumulated site to the pages-store branch
@@ -528,7 +527,7 @@ jobs:
   # in build-runner (that prunes container images, this prunes workflow artifacts).
   prune-artifacts:
     needs: cypress-tests
-    if: always()
+    if: false  # TEMP: skip housekeeping on the throwaway branch
     # Best-effort housekeeping only. A GitHub runner-acquisition hiccup or an API
     # blip here must never mark the whole run red — the tests already passed.
     continue-on-error: true
