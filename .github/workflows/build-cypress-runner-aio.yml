@@ -64,6 +64,7 @@ jobs:
             type=sha,prefix=,format=short
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -81,12 +82,11 @@ jobs:
           provenance: false
 
       - name: Image digest
-        run: echo "Image pushed with digest ${{ steps.meta.outputs.digest }}"
+        run: echo "Image pushed with digest ${{ steps.build.outputs.digest }}"
 
+      # Same pruning as cypress-tests-aio.yml (see scripts/prune-runner-images.sh).
       - name: Prune old image versions
-        uses: actions/delete-package-versions@v5
-        with:
-          package-name: 'redcap_cypress/cypress-runner-aio'
-          package-type: 'container'
-          min-versions-to-keep: 2
-          token: ${{ secrets.CCTC_TEAM_PAT }}
+        env:
+          GH_TOKEN: ${{ secrets.CCTC_TEAM_PAT }}
+          PROTECT_TAGS: latest ${{ env.RUNNER_TAG }}
+        run: bash scripts/prune-runner-images.sh
