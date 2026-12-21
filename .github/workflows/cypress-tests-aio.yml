@@ -23,6 +23,22 @@ name: REDCap Cypress Tests (AIO)
 # (build-cypress-runner-aio.yml is retained for manual dispatch only — its push
 # trigger is disabled so it no longer double-builds against this workflow.)
 #
+# Single-feature run: dispatch with `spec` set to a feature path (relative to
+# redcap_cypress, e.g. "redcap_rsvc/Feature Tests/B/.../B.6.7.2700. - X.feature").
+# It runs that spec in ONE job instead of 8 shards. Add `rsvc_ref` (a
+# CCTC-team/redcap_rsvc branch, tag or commit) to bake that rsvc into the runner
+# image instead of the one package-lock.json pins. Either input makes this a
+# "custom" run, which:
+#   - gets its own concurrency group, so it never cancels (or is cancelled by) a
+#     normal run on the same branch, including redcap_val;
+#   - tags its runner image <sha>-run<run id> only (never latest, RUNNER_TAG or
+#     the plain <sha>), and skips image pruning;
+#   - does not publish a report to Pages and does not prune artifacts.
+# Example:
+#   gh workflow run cypress-tests-aio.yml --ref redcap_val \
+#     -f rsvc_ref=B.6.7.2700 \
+#     -f spec="redcap_rsvc/Feature Tests/B/Online Designer_7/B.6.7.2700. - Special Functions.feature"
+#
 # The REDCap side (redcap-aio) is built in CCTC_REDCap_Docker by build-redcap-aio.yml
 # and pulled here as :latest — it isn't rebuilt by this repo's pushes, so no race.
 #   ghcr.io/cctc-team/cctc_redcap_docker/redcap-aio:latest    (REDCap env)
@@ -46,9 +62,19 @@ on:
         description: 'Existing cypress-runner-aio tag to test against (e.g. "latest" or a 7-char SHA). Blank = build this commit first.'
         required: false
         default: ''
+      spec:
+        description: 'Run only this spec (path relative to redcap_cypress, e.g. "redcap_rsvc/Feature Tests/B/.../X.feature"; comma-separate several). One job, no report published. Blank = full sharded suite.'
+        required: false
+        default: ''
+      rsvc_ref:
+        description: 'CCTC-team/redcap_rsvc branch, tag or commit to bake in place of the locked version (for a feature not in a tagged rsvc yet). No report published. Blank = locked version. Cannot be combined with runner_tag.'
+        required: false
+        default: ''
 
+# A custom run (spec or rsvc_ref set) gets a group of its own, so it can't cancel a
+# normal run on the same branch (or be cancelled by one).
 concurrency:
-  group: cypress-aio-${{ github.ref }}
+  group: cypress-aio-${{ github.ref }}${{ (github.event.inputs.spec != '' || github.event.inputs.rsvc_ref != '') && format('-custom-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -85,10 +111,39 @@ jobs:
 
       - name: Compute immutable per-commit image ref
         id: imageref
+        env:
+          SPEC: ${{ github.event.inputs.spec }}
+          RSVC_REF: ${{ github.event.inputs.rsvc_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           SHORT="${GITHUB_SHA::7}"
+          BASE="${REGISTRY}/${IMAGE_NAME}"
+          if [ -n "$RSVC_REF" ] && ! printf '%s' "$RSVC_REF" | grep -qE '^[A-Za-z0-9._/-]+$'; then
+            echo "::error::rsvc_ref '$RSVC_REF' has characters a branch, tag or commit can't have."
+            exit 1
+          fi
+          if [ -n "$SPEC" ] || [ -n "$RSVC_REF" ]; then
+            # Custom run: a tag of its own, so the shared tags (and this commit's
+            # plain SHA tag) always hold the normal, lock-pinned image.
+            TAG="${SHORT}-run${GITHUB_RUN_ID}"
+            TAGS="${BASE}:${TAG}"
+            echo "custom=true" >> "$GITHUB_OUTPUT"
+            echo "Custom run: image ${BASE}:${TAG}, rsvc_ref='${RSVC_REF:-<locked>}', spec='${SPEC:-<all>}'"
+          else
+            TAG="${SHORT}"
+            TAGS="${BASE}:${RUNNER_TAG}"$'\n'"${BASE}:${SHORT}"
+            if [ "$GITHUB_REF" = "refs/heads/${DEFAULT_BRANCH}" ]; then
+              TAGS="${TAGS}"$'\n'"${BASE}:latest"
+            fi
+            echo "custom=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "short=${SHORT}" >> "$GITHUB_OUTPUT"
-          echo "runner_image=${REGISTRY}/${IMAGE_NAME}:${SHORT}" >> "$GITHUB_OUTPUT"
+          echo "runner_image=${BASE}:${TAG}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "$TAGS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -103,15 +158,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels)
+      # Labels only: the tags come from the imageref step above, so a custom run
+      # never writes RUNNER_TAG, latest or the plain per-commit tag.
+      - name: Extract metadata (labels)
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=${{ env.RUNNER_TAG }}
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.imageref.outputs.short }}
 
       - name: Build and push runner image
         uses: docker/build-push-action@v5
@@ -119,8 +172,11 @@ jobs:
           context: .
           file: cypress_runner/Dockerfile
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.imageref.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Blank for a normal run: the image bakes the rsvc package-lock.json pins.
+          build-args: |
+            RSVC_REF=${{ github.event.inputs.rsvc_ref }}
           # Private github: deps (rctf/redcap_rsvc) are cloned by npm ci over
           # https+token; the Dockerfile mounts this secret and never persists it.
           secrets: |
@@ -130,7 +186,10 @@ jobs:
           platforms: linux/amd64
           provenance: false
 
+      # Not for a custom run: it would count toward the 2 kept versions and could
+      # prune the image a normal run needs.
       - name: Prune old image versions
+        if: steps.imageref.outputs.custom != 'true'
         uses: actions/delete-package-versions@v5
         with:
           package-name: 'redcap_cypress/cypress-runner-aio'
@@ -148,7 +207,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # A `spec` run is one job; otherwise the suite is split across SHARD_TOTAL shards.
+        shard: ${{ fromJSON(github.event.inputs.spec != '' && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     permissions:
       contents: read
       packages: read
@@ -157,7 +217,15 @@ jobs:
 
     steps:
       - name: Resolve runner image
+        env:
+          IN_RUNNER_TAG: ${{ github.event.inputs.runner_tag }}
+          IN_RSVC_REF: ${{ github.event.inputs.rsvc_ref }}
         run: |
+          # runner_tag skips the build, so an rsvc_ref could not be baked in.
+          if [ -n "$IN_RUNNER_TAG" ] && [ -n "$IN_RSVC_REF" ]; then
+            echo "::error::rsvc_ref needs a fresh runner build, so it can't be combined with runner_tag."
+            exit 1
+          fi
           # A pinned tag from a manual dispatch => test it as-is (no rebuild).
           # Otherwise use the immutable per-commit SHA image just built above.
           if [ -n "${{ github.event.inputs.runner_tag }}" ]; then
@@ -231,7 +299,9 @@ jobs:
             | tr -d '[:space:]' > results/redcap_version.txt
           echo "REDCap under test: $(cat results/redcap_version.txt)"
 
-      - name: Run Cypress shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+      - name: Run Cypress ${{ github.event.inputs.spec != '' && 'spec' || format('shard {0}/{1}', matrix.shard, env.SHARD_TOTAL) }}
+        env:
+          SPEC: ${{ github.event.inputs.spec }}
         run: |
           mkdir -p results
           # The runner is self-contained: it enumerates this shard's baked spec
@@ -239,14 +309,23 @@ jobs:
           # AIO container's DB/files via the mounted docker socket and the UI over
           # host networking. Reports land in the bind-mounted results/ dir. A
           # non-zero exit (a failing spec) fails this shard but not the others.
+          # With `spec` set, the runner gets --spec instead of a shard slice (its
+          # entrypoint passes extra args straight to `cypress run`).
+          if [ -n "$SPEC" ]; then
+            echo "Running only: $SPEC"
+            mode_env=()
+            mode_args=(--spec "$SPEC")
+          else
+            mode_env=(-e SHARD_INDEX="${SHARD_INDEX}" -e SHARD_TOTAL="${SHARD_TOTAL}")
+            mode_args=()
+          fi
           docker run --rm \
             --network host \
             --shm-size=2g \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "${PWD}/results:/work/redcap_cypress/cypress/results" \
             -v "${PWD}/screenshots:/work/redcap_cypress/cypress/screenshots" \
-            -e SHARD_INDEX="${SHARD_INDEX}" \
-            -e SHARD_TOTAL="${SHARD_TOTAL}" \
+            "${mode_env[@]}" \
             -e CYPRESS_MYSQL_CONTAINER="${REDCAP_CONTAINER}" \
             -e CYPRESS_REDCAP_CONTAINER="${REDCAP_CONTAINER}" \
             -e CYPRESS_baseUrl="https://localhost:8443" \
@@ -254,7 +333,8 @@ jobs:
             -e CYPRESS_MAX_ATTEMPTS=3 \
             -e CYPRESS_prettyEnabled=true \
             -e CYPRESS_STALL_MS=3600000 \
-            "${RUNNER_IMAGE}"
+            "${RUNNER_IMAGE}" \
+            "${mode_args[@]}"
 
       - name: Reclaim results ownership
         if: always()
@@ -297,7 +377,9 @@ jobs:
   # concatenating their per-spec JSON yields the full suite.
   publish-report:
     needs: cypress-tests
-    if: always()
+    # Not for a custom run (spec or rsvc_ref): its partial or off-pin results must
+    # never replace the suite's published report.
+    if: ${{ always() && github.event.inputs.spec == '' && github.event.inputs.rsvc_ref == '' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write   # force-push the accumulated site to the pages-store branch
@@ -528,7 +610,9 @@ jobs:
   # in build-runner (that prunes container images, this prunes workflow artifacts).
   prune-artifacts:
     needs: cypress-tests
-    if: always()
+    # Not for a custom run: it would count as one of the KEEP_RUNS and push out a
+    # normal run's artifacts.
+    if: ${{ always() && github.event.inputs.spec == '' && github.event.inputs.rsvc_ref == '' }}
     # Best-effort housekeeping only. A GitHub runner-acquisition hiccup or an API
     # blip here must never mark the whole run red — the tests already passed.
     continue-on-error: true

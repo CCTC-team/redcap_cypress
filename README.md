@@ -366,6 +366,29 @@ Instead of building a 3-container `docker compose` stack and running `npm ci` on
 - **Push** to the `redcap_val` branch (Markdown, `LICENSE`, `.gitignore`, and `docs/**` changes are ignored)
 - **Manual** via the Actions tab (`workflow_dispatch`) — optionally pin `runner_tag` to re-test an existing runner image without rebuilding
 
+### Single-feature runs (`spec` and `rsvc_ref`)
+
+Two more optional dispatch inputs test one feature without editing the workflow or `package-lock.json`:
+
+| Input | Effect |
+|-------|--------|
+| `spec` | Run only this spec (path relative to `redcap_cypress`; comma-separate several), in one job instead of 8 shards |
+| `rsvc_ref` | Bake this `CCTC-team/redcap_rsvc` branch, tag or commit into the runner image in place of the locked version, e.g. a feature branch not yet in a `cctc_*` tag. Can't be combined with `runner_tag` |
+
+```bash
+gh workflow run cypress-tests-aio.yml --repo CCTC-team/redcap_cypress --ref redcap_val \
+  -f rsvc_ref=B.6.7.2700 \
+  -f spec="redcap_rsvc/Feature Tests/B/Online Designer_7/B.6.7.2700. - Special Functions.feature"
+```
+
+Either input makes it a **custom run**, which is kept apart from the normal pipeline:
+
+- it has its own concurrency group, so it never cancels a normal run on the same branch (including `redcap_val`), and isn't cancelled by one;
+- its runner image is tagged `<sha>-run<run id>` only: never `latest`, `RUNNER_TAG` or the plain per-commit tag. Image pruning is skipped;
+- it doesn't publish a report to Pages, and doesn't prune artifacts. Read the result from the run's log, its `cypress-aio-shard-1-results` artifact, and on failure the `cypress-aio-shard-1-screenshots` artifact.
+
+The spec runs once through `cypress run`, without the retry harness the shards use.
+
 ### What the workflow does
 
 1. **`build-runner`** — builds and pushes the `cypress-runner-aio` image from **this commit**, tagging it with the immutable per-commit short SHA (plus `latest` on the default branch). Private `github:` deps (`rctf`, `redcap_rsvc`) are cloned via a BuildKit SSH/token secret (`CCTC_TEAM_PAT`) that is never persisted into the image. Old image versions are pruned to the latest 2. Skipped when a manual dispatch pins an existing `runner_tag`.
