@@ -186,16 +186,15 @@ jobs:
           platforms: linux/amd64
           provenance: false
 
-      # Not for a custom run: it would count toward the 2 kept versions and could
-      # prune the image a normal run needs.
+      # Keeps the newest 2 normal images and, separately, the newest 3 custom-run
+      # (<sha>-run<id>) images, so single-feature runs can't push out the previous
+      # normal image. Never deletes latest or RUNNER_TAG. Skipped on a custom run.
       - name: Prune old image versions
         if: steps.imageref.outputs.custom != 'true'
-        uses: actions/delete-package-versions@v5
-        with:
-          package-name: 'redcap_cypress/cypress-runner-aio'
-          package-type: 'container'
-          min-versions-to-keep: 2
-          token: ${{ secrets.CCTC_TEAM_PAT }}
+        env:
+          GH_TOKEN: ${{ secrets.CCTC_TEAM_PAT }}
+          PROTECT_TAGS: latest ${{ env.RUNNER_TAG }}
+        run: bash scripts/prune-runner-images.sh
 
   cypress-tests:
     needs: build-runner

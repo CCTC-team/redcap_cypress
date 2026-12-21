@@ -83,10 +83,9 @@ jobs:
       - name: Image digest
         run: echo "Image pushed with digest ${{ steps.meta.outputs.digest }}"
 
+      # Same pruning as cypress-tests-aio.yml (see scripts/prune-runner-images.sh).
       - name: Prune old image versions
-        uses: actions/delete-package-versions@v5
-        with:
-          package-name: 'redcap_cypress/cypress-runner-aio'
-          package-type: 'container'
-          min-versions-to-keep: 2
-          token: ${{ secrets.CCTC_TEAM_PAT }}
+        env:
+          GH_TOKEN: ${{ secrets.CCTC_TEAM_PAT }}
+          PROTECT_TAGS: latest ${{ env.RUNNER_TAG }}
+        run: bash scripts/prune-runner-images.sh
