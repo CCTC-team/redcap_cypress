@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1]  # TEMP: single-feature run for C.6.47.0200 (throwaway branch)
+        shard: [1]  # TEMP: single-feature run for C.4.18.2700 (throwaway branch)
     permissions:
       contents: read
       packages: read
@@ -253,7 +253,7 @@ jobs:
             -e CYPRESS_prettyEnabled=true \
             -e CYPRESS_STALL_MS=3600000 \
             "${RUNNER_IMAGE}" \
-            --spec "redcap_rsvc/Feature Tests/C/Additional Customizations_47/C.6.47.0200. - Prevent Branching Logic from Hiding Fields with Values.feature"
+            --spec "redcap_rsvc/Feature Tests/C/Data Quality_18/C.4.18.2700. - Data Resolution Workflow Prevent Rule H Fixing Closed Queries.feature"
 
       - name: Reclaim results ownership
         if: always()
