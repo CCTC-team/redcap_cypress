@@ -36,8 +36,16 @@ defineParameterType({
 })
 
 defineParameterType({
-    name: 'alert',
-    regexp: /How will this alert be triggered|When to send the alert|Send it how many times|Alert Type/
+    name: 'pdfSource',
+    regexp: /downloaded PDF|PDF at the local storage/
+})
+
+// Optional ending of "I select the radio option {string}{radioScope}": nothing, " for ASI",
+// or " for " + an alert setting. The step receives the part after " for " ('' when absent).
+defineParameterType({
+    name: 'radioScope',
+    regexp: /(?: for (ASI|How will this alert be triggered|When to send the alert|Send it how many times|Alert Type))?/,
+    transformer: (scope) => scope ?? ''
 })
 
 defineParameterType({
@@ -242,49 +250,23 @@ Given("I login to REDCap with the user {string} in a new browser session", (user
 
 
 /**
- * @module Interactions
- * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I select the radio option {string} for ASI
- * @param {string} option - ASI option to select
- * @description Clicks on the given radio option for ASI
- */
-Given('I select the radio option {string} for ASI', (option) => {
-    cy.get('div.boldish input[type="radio"]').each(($input) => {
-        const nextText = $input[0].nextSibling?.textContent?.trim()
-        if (nextText && nextText.includes(option.trim())) {
-            cy.wrap($input).click()
-            return false // stop iteration
-        }
-    })
-})
-
-
-/**
  * @module Download
  * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I should NOT see the following values in the downloaded PDF for Record {string} and Survey {string}
- * @param {string} record - the ID of the record the PDF is associated with
- * @param {string} survey - the Survey / Event of the record the PDF is associated with
- * @description Verifies the values are not present within a PDF in the PDF Archive
+ * @example I should see the following values in the downloaded PDF
+ * @example I should NOT see the following values in the downloaded PDF
+ * @example I should see the following values in the PDF at the local storage
+ * @param {string} shouldOrShouldNot - available options: 'should', 'should NOT'
+ * @param {string} pdfSource - available options: 'downloaded PDF' (latest PDF in cypress/downloads), 'PDF at the local storage' (latest PDF in REDCap's local file storage)
+ * @param {dataTable} dataTable - the values to look for; a cell with a date format token (e.g. "MM-DD-YYYY HH:MM") is checked word by word without the token
+ * @description Verifies that the values are (or are not) in the text of the latest PDF
  */
-Given("I should NOT see the following values in the downloaded PDF for Record {string} and Survey {string}", (record, survey, dataTable) => {
-    //Make sure DataTables has loaded before we do anything here
-    cy.wait_for_datatables().assertWindowProperties()
-
-    //Make sure the page is not loading
-    if(Cypress.$('#file-repository-table_processing:visible').length){
-        cy.get('#file-repository-table_processing').should('have.css', 'display', 'none')
-    }
-
-    const base_element = `${window.tableMappings['file repository']}:visible tr:has(td:nth-child(3):has(a:contains(${JSON.stringify(record)}))):has(:contains(${JSON.stringify(survey)}))`
-    const element_selector = `td i.fa-file-pdf`
-    let pdf_file = null
+Given("I {shouldOrShouldNot} see the following values in the {pdfSource}", (shouldOrShouldNot, source, dataTable) => {
+    const expectIncluded = shouldOrShouldNot !== 'should NOT'
+    const task = source === 'PDF at the local storage' ? 'fetchLatestDownloadLocal' : 'fetchLatestDownload'
 
     function findDateFormat(str) {
         for (const format in window.dateFormats) {
-            const regex = window.dateFormats[format]
-            const match = str.includes(format)
-            if (match) {
+            if (str.includes(format)) {
                 expect(window.dateFormats).to.haveOwnProperty(format)
                 return str.replace(format, '')
             }
@@ -292,7 +274,7 @@ Given("I should NOT see the following values in the downloaded PDF for Record {s
         return null
     }
 
-    function waitForFile(filename, timeout = 30000) {
+    function waitForFile(pdf_file, timeout = 30000) {
         const startTime = Date.now()
 
         const checkFile = (resolve, reject) => {
@@ -314,220 +296,26 @@ Given("I should NOT see the following values in the downloaded PDF for Record {s
         })
     }
 
-    cy.top_layer(element_selector, base_element).within(() => {
-        cy.get('td:has(i.fa-file-pdf) a').then(($a) => {
+    function check(text, value) {
+        if (expectIncluded) {
+            expect(text).to.include(value)
+        } else {
+            expect(text).to.not.include(value)
+        }
+    }
 
-            pdf_file = `cypress/downloads/${$a.text()}`
-
-            waitForFile(pdf_file).then((fileExists) => {
-                if(fileExists){
-                    cy.task('readPdf', { pdf_file: pdf_file }).then((pdf) => {
-                        dataTable['rawTable'].forEach((row, row_index) => {
-                            row.forEach((dataTableCell) => {
-                                const result = findDateFormat(dataTableCell)
-                                if (result === null) {
-                                    expect(pdf.text).to.not.include(dataTableCell)
-                                } else {
-                                    result.split(' ').forEach((item) => {
-                                        expect(pdf.text).to.not.include(item)
-                                    })
-                                }
-                            })
-                        })
-                    })
-                }
-            })
-        })
-    })
-
-})
-
-
-/**
- * @module Download
- * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I should see the following values in the downloaded PDF
- * @description Verifies the values within a PDF
- */
-Given("I should see the following values in the downloaded PDF", (dataTable) => {
     cy.wait(500)
-    cy.task('fetchLatestDownload', ({fileExtension: 'pdf'})).then((pdf_file) => {
-
-        function findDateFormat(str) {
-            for (const format in window.dateFormats) {
-                const regex = window.dateFormats[format]
-                const match = str.includes(format)
-                if (match) {
-                    expect(window.dateFormats).to.haveOwnProperty(format)
-                    return str.replace(format, '')
-                }
-            }
-            return null
-        }
-
-        function waitForFile(filename, timeout = 30000) {
-            const startTime = Date.now()
-
-            const checkFile = (resolve, reject) => {
-                cy.fileExists(pdf_file).then((file) => {
-                    if (file === undefined) {
-                        cy.wait(500).then(() => checkFile(resolve, reject))
-                    } else if(file){
-                        resolve(file)
-                    } else if (Date.now() - startTime > timeout) {
-                        reject(new Error('File not found within timeout period'))
-                    } else {
-                        cy.wait(500).then(() => checkFile(resolve, reject))
-                    }
-                })
-            }
-
-            return new Cypress.Promise((resolve, reject) => {
-                checkFile(resolve, reject)
-            })
-        }
-
+    cy.task(task, {fileExtension: 'pdf'}).then((pdf_file) => {
         waitForFile(pdf_file).then((fileExists) => {
             if(fileExists){
                 cy.task('readPdf', { pdf_file: pdf_file }).then((pdf) => {
-                    dataTable['rawTable'].forEach((row, row_index) => {
+                    dataTable['rawTable'].forEach((row) => {
                         row.forEach((dataTableCell) => {
                             const result = findDateFormat(dataTableCell)
                             if (result === null) {
-                                expect(pdf.text).to.include(dataTableCell)
+                                check(pdf.text, dataTableCell)
                             } else {
-                                result.split(' ').forEach((item) => {
-                                    expect(pdf.text).to.include(item)
-                                })
-                            }
-                        })
-                    })
-                })
-            }
-        })
-    })
-})
-
-
-/**
- * @module Download
- * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I should NOT see the following values in the downloaded PDF
- * @description Verifies the values are not present within a PDF
- */
-Given("I should NOT see the following values in the downloaded PDF", (dataTable) => {
-    cy.task('fetchLatestDownload', ({fileExtension: 'pdf'})).then((pdf_file) => {
-      
-        function findDateFormat(str) {
-            for (const format in window.dateFormats) {
-                const regex = window.dateFormats[format]
-                const match = str.includes(format)
-                if (match) {
-                    expect(window.dateFormats).to.haveOwnProperty(format)
-                    return str.replace(format, '')
-                }
-            }
-            return null
-        }
-
-        function waitForFile(filename, timeout = 30000) {
-            const startTime = Date.now()
-
-            const checkFile = (resolve, reject) => {
-                cy.fileExists(pdf_file).then((file) => {
-                    if (file === undefined) {
-                        cy.wait(500).then(() => checkFile(resolve, reject))
-                    } else if(file){
-                        resolve(file)
-                    } else if (Date.now() - startTime > timeout) {
-                        reject(new Error('File not found within timeout period'))
-                    } else {
-                        cy.wait(500).then(() => checkFile(resolve, reject))
-                    }
-                })
-            }
-
-            return new Cypress.Promise((resolve, reject) => {
-                checkFile(resolve, reject)
-            })
-        }
-
-        waitForFile(pdf_file).then((fileExists) => {
-            if(fileExists){
-                cy.task('readPdf', { pdf_file: pdf_file }).then((pdf) => {
-                    dataTable['rawTable'].forEach((row, row_index) => {
-                        row.forEach((dataTableCell) => {
-                            const result = findDateFormat(dataTableCell)
-                            if (result === null) {
-                                expect(pdf.text).to.not.include(dataTableCell)
-                            } else {
-                                result.split(' ').forEach((item) => {
-                                    expect(pdf.text).to.not.include(item)
-                                })
-                            }
-                        })
-                    })
-                })
-            }
-        })
-    })
-})
-
-
-/**
- * @module Download
- * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I should see the following values in the PDF at the local storage
- * @description Verifies the values within a PDF at the local storage
- */
-Given("I should see the following values in the PDF at the local storage", (dataTable) => {
-    cy.task('fetchLatestDownloadLocal',{fileExtension: 'pdf'}).then((pdf_file) => {
-        function findDateFormat(str) {
-            for (const format in window.dateFormats) {
-                const regex = window.dateFormats[format]
-                const match = str.includes(format)
-                if (match) {
-                    expect(window.dateFormats).to.haveOwnProperty(format)
-                    return str.replace(format, '')
-                }
-            }
-            return null
-        }
-
-        function waitForFile(filename, timeout = 30000) {
-            const startTime = Date.now()
-
-            const checkFile = (resolve, reject) => {
-                cy.fileExists(pdf_file).then((file) => {
-                    if (file === undefined) {
-                        cy.wait(500).then(() => checkFile(resolve, reject))
-                    } else if(file){
-                        resolve(file)
-                    } else if (Date.now() - startTime > timeout) {
-                        reject(new Error('File not found within timeout period'))
-                    } else {
-                        cy.wait(500).then(() => checkFile(resolve, reject))
-                    }
-                })
-            }
-
-            return new Cypress.Promise((resolve, reject) => {
-                checkFile(resolve, reject)
-            })
-        }
-
-        waitForFile(pdf_file).then((fileExists) => {
-            if(fileExists){
-                cy.task('readPdf', { pdf_file: pdf_file }).then((pdf) => {
-                    dataTable['rawTable'].forEach((row, row_index) => {
-                        row.forEach((dataTableCell) => {
-                            const result = findDateFormat(dataTableCell)
-                            if (result === null) {
-                                expect(pdf.text).to.include(dataTableCell)
-                            } else {
-                                result.split(' ').forEach((item) => {
-                                    expect(pdf.text).to.include(item)
-                                })
+                                result.split(' ').forEach((item) => check(pdf.text, item))
                             }
                         })
                     })
@@ -571,25 +359,6 @@ Given("I (should )see a checkbox labeled {addcustomization} that is {check} in a
 /**
  * @module DataImport
  * @author Mintoo Xavier <min2xavier@gmail.com>
- * @param {string} format - the format of the file that is being uploaded (e.g. csv)
- * @param {string} file_location - the location of the file being uploaded (e.g. import_files/core/filename.csv)
- * @param {string} button_label - text on the button you click to upload
- * @description Imports well-formed REDCap data import file (of specific type) to a specific project given a Project ID.
- */
-Given("I upload a {string} format file located at {string}, by clicking the button labeled {string}", (format, file_location, button_label) => {
-    file_location = getFilePathForCurrentFeature(file_location)
-    const filePath = 'cypress/fixtures/' + file_location
-
-    // Attach file to the hidden input first
-    cy.get('input[type=file]').selectFile(filePath)
-    // Then click the submit/OK button
-    cy.get(`button.ok-button:contains("${button_label}"), input[type=submit][value*="${button_label}"], button:contains("${button_label}")`).first().click()
-})
-
-
-/**
- * @module DataImport
- * @author Mintoo Xavier <min2xavier@gmail.com>
  * @example I upload a file located at {string} by clicking on the button labeled {string}
  * @param {string} file_location - the location of the file being uploaded (e.g. import_files/core/filename.csv)
  * @param {string} button_label - text on the button you click to upload
@@ -604,13 +373,30 @@ Given("I upload a file located at {string} by clicking on the button labeled {st
  * @module Interactions
  * @author Mintoo Xavier <min2xavier@gmail.com>
  * @example I select the radio option {string}
+ * @example I select the radio option {string} for ASI
+ * @example I select the radio option {string} for {alert}
  * @param {string} option - option to select
- * @description selects the radio option
+ * @param {string} radioScope - optional: ' for ASI' (Automated Survey Invitation settings), or ' for ' followed by an alert setting: 'How will this alert be triggered', 'When to send the alert', 'Send it how many times', 'Alert Type'. Leave out to pick the radio by its label anywhere on the page.
+ * @description Selects the radio option, on its own, in the ASI settings or in the given alert setting
  */
-Given("I select the radio option {string}", (option) => {
-    cy.get('label').contains(option).within(() => {
-        cy.get('input[type=radio]').click()
-    })
+Given("I select the radio option {string}{radioScope}", (option, scope) => {
+    if (scope === 'ASI') {
+        cy.get('div.boldish input[type="radio"]').each(($input) => {
+            const nextText = $input[0].nextSibling?.textContent?.trim()
+            if (nextText && nextText.includes(option.trim())) {
+                cy.wrap($input).click()
+                return false // stop iteration
+            }
+        })
+    } else if (scope) {
+        cy.get('td').contains(scope).parents('tr').within(() => {
+            cy.get('label').contains(option).parent().find('input').click()
+        })
+    } else {
+        cy.get('label').contains(option).within(() => {
+            cy.get('input[type=radio]').click()
+        })
+    }
 })
 
 
@@ -922,21 +708,6 @@ Given("I should see the dropdown field for alert form status with the option {st
 /**
  * @module Interactions
  * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I select the radio option {string} for {alert}
- * @param {string} option - option to select
- * @param {string} alert - available options: 'How will this alert be triggered', 'When to send the alert', 'Send it how many times', 'Alert Type'
- * @description selects the radio option for alert option
- */
-Given("I select the radio option {string} for {alert}", (option, alert) => {
-    cy.get('td').contains(alert).parents('tr').within(() => {
-        cy.get('label').contains(option).parent().find('input').click()
-    })
-})
-
-
-/**
- * @module Interactions
- * @author Mintoo Xavier <min2xavier@gmail.com>
  * @example I enter {string} into the alert message
  * @param {string} msg - message to enter
  * @description enters message into the message body of the alert
@@ -1180,33 +951,18 @@ Given("I should see a bar chart for {string} with bar of width {int}", (fieldNam
  * @module Interactions
  * @author Mintoo Xavier <min2xavier@gmail.com>
  * @example I should see a pie chart for {string} with text {string}
- * @param {string} fieldName - Field name to check the pie chart
- * @param {string} text - text within the pie chart
- * @description verifies pie chart contains the text
- */
-Given("I should see a pie chart for {string} with text {string}", (fieldName, text) => {
-    cy.get('.dc_header').contains(fieldName).scrollIntoView().parent('p').nextAll('div').eq(1).within (() => {
-        cy.get('iframe').then($iframe => {
-            const $g = $iframe.contents().find('body').find('svg#chart')
-            cy.wrap($g).find('text').contains(text).should('be.visible')
-        })
-   })
-})
-
-
-/**
- * @module Interactions
- * @author Mintoo Xavier <min2xavier@gmail.com>
  * @example I should NOT see a pie chart for {string} with text {string}
+ * @param {string} shouldOrShouldNot - available options: 'should', 'should NOT'
  * @param {string} fieldName - Field name to check the pie chart
  * @param {string} text - text within the pie chart
- * @description verifies pie chart contains the text is not visible
+ * @description Verifies that the text in the field's pie chart is (or is not) visible
  */
-Given("I should NOT see a pie chart for {string} with text {string}", (fieldName, text) => {
+Given("I {shouldOrShouldNot} see a pie chart for {string} with text {string}", (shouldOrShouldNot, fieldName, text) => {
+    const visibility = shouldOrShouldNot === 'should NOT' ? 'not.be.visible' : 'be.visible'
     cy.get('.dc_header').contains(fieldName).scrollIntoView().parent('p').nextAll('div').eq(1).within (() => {
         cy.get('iframe').then($iframe => {
             const $g = $iframe.contents().find('body').find('svg#chart')
-            cy.wrap($g).find('text').contains(text).should('not.be.visible')
+            cy.wrap($g).find('text').contains(text).should(visibility)
         })
    })
 })
