@@ -193,7 +193,7 @@ The seed data includes both an **admin user** and a **standard user**. Which use
 | Repo | Last synced upstream commit | CCTC tag |
 |------|-----------------------------|----------|
 | `rctf` (`main`) | `11c34bc` (2026-10-26) | `cctc_v1.0.19` |
-| `redcap_rsvc` (`staging`) | `8b96d344` (2026-11-04) | `cctc_v1.0.21` |
+| `redcap_rsvc` (`staging`) | `8b96d344` (2026-11-04) | `cctc_v1.0.22` |
 | `redcap_cypress` (`master`) | `346e3460` (2026-10-16) | `cctc_v1.1.1` |
 
 The 2026-10-16 sync also moved the suite to **REDCap 17.5.6**. The tags above include the follow-up fixes for 17.x. `.circleci/` was kept deleted (CCTC runs CI on GitHub Actions).
@@ -207,6 +207,8 @@ The 2026-10-29 sync of `rctf` and `redcap_rsvc` brought upstream's fixes for **R
 `rctf` `cctc_v1.0.18` (2026-11-20) closes the required-fields dialog before clicking a survey option, and uploads into the hidden file input of the Online Designer CSV import dialogs (D.15.1500 Survey Settings). `cctc_v1.0.19` (2026-12-09) applies that upload path only when one of those dialogs (Survey Settings, Survey Queue, ASIs, Form Display Logic) is open. This was raised in review of vanderbilt-redcap/rctf#142.
 
 `redcap_rsvc` `cctc_v1.0.21` (2026-11-06) syncs Vanderbilt `staging` to `8b96d344`. It adds B.5.21.0800 (Export All Records as PDF) and keeps A.6.4.0600 at 25 logging rows rather than upstream's 35, because 25 passes on REDCap 17.5.9.
+
+`redcap_rsvc` `cctc_v1.0.22` (2026-12-22) changes D.102.0100 to click alert buttons with rctf's `I click on the button labeled "X" in the row labeled "Alert #N"` step, so the CCTC `... for alert "N"` step is removed from `noncore.js`. `cctc_v1.0.21` stays on `19ea6cc` because the REDCap 17.5.9 release pins it.
 
 ### Table matching in the synced rctf
 
