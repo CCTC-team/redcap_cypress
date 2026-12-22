@@ -64,11 +64,6 @@ defineParameterType({
 })
 
 defineParameterType({
-    name: 'drwRights',
-    regexp: /No Access|View only|Open queries only|Respond only to opened queries|Open and respond to queries|Open, close, and respond to queries|/
-})
-
-defineParameterType({
     name: 'resolveType',
     regexp: /Status|Field Rule|Event|DAG|Assigned User|Record|Field|User/
 })
@@ -218,16 +213,6 @@ namestat = {
     'name' : `select[name=form-name]`,
     'status' : `select[name=email-incomplete]`
 }
-
-drwRights = {
-    'No Access' : '0',
-    'View only' : '1',
-    'Open queries only' : '4',
-    'Respond only to opened queries' : '2',
-    'Open and respond to queries' : '5',
-    'Open, close, and respond to queries' : '3'
-}
-
 
 /**
  * @module Login
@@ -795,18 +780,6 @@ Given("I add the missing code {string}", (text) => {
  */
 Given("I select the {dropdownType} option {drwOptions} in Data Resolution Workflow", (type, option) => {
     cy.get(drwOptions[option]).click()
-})
-
-
-/**
- * @module Interactions
- * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I select the User Right named Data Resolution Workflow and choose {drwRights}
- * @param {string} drwRights - option to select - available options: 'No Access', 'View only', 'Open queries only', 'Respond only to opened queries', 'Open and respond to queries', 'Open, close, and respond to queries'
- * @description selects the User Right option for Data Resolution Workflow
- */
-Given("I select the User Right named Data Resolution Workflow and choose {drwRights}", (option) => {
-    cy.get('div[role="dialog"]:visible').find('input[name=data_quality_resolution][value=' + drwRights[option] + ']').click()  
 })
 
 
