@@ -737,21 +737,6 @@ Given("I click on the mail icon for record {int}", (recordID) => {
 /**
  * @module Interactions
  * @author Mintoo Xavier <min2xavier@gmail.com>
- * @example I click on the button labeled {string} for alert {string}
- * @param {string} label - label on the button of the alert
- * @param {string} num - alert number
- * @description click on the button on the alert
- */
-Given("I click on the button labeled {string} for alert {string}", (label, num) => {
-    cy.get('table#customizedAlertsPreview').find('td').contains('Alert #' + num).parents('tr').within(() => {
-        cy.get('button').contains(label).click()
-    })
-})
-
-
-/**
- * @module Interactions
- * @author Mintoo Xavier <min2xavier@gmail.com>
  * @example I click on the textarea labeled while the following logic is true for the alert
  * @description click on the textarea labeled while the following logic is true for the alert
  */
