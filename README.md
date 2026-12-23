@@ -193,7 +193,7 @@ The seed data includes both an **admin user** and a **standard user**. Which use
 | Repo | Last synced upstream commit | CCTC tag |
 |------|-----------------------------|----------|
 | `rctf` (`main`) | `11c34bc` (2026-10-26) | `cctc_v1.0.20` |
-| `redcap_rsvc` (`staging`) | `8b96d344` (2026-11-04) | `cctc_v1.0.23` |
+| `redcap_rsvc` (`staging`) | `8b96d344` (2026-11-04) | `cctc_v1.0.24` |
 | `redcap_cypress` (`master`) | `346e3460` (2026-10-16) | `cctc_v1.1.1` |
 
 The 2026-10-16 sync also moved the suite to **REDCap 17.5.6**. The tags above include the follow-up fixes for 17.x. `.circleci/` was kept deleted (CCTC runs CI on GitHub Actions).
@@ -211,6 +211,8 @@ The 2026-10-29 sync of `rctf` and `redcap_rsvc` brought upstream's fixes for **R
 `redcap_rsvc` `cctc_v1.0.22` (2026-12-22) changes D.102.0100 to click alert buttons with rctf's `I click on the button labeled "X" in the row labeled "Alert #N"` step, so the CCTC `... for alert "N"` step is removed from `noncore.js`. `cctc_v1.0.21` stays on `19ea6cc` because the REDCap 17.5.9 release pins it.
 
 `rctf` `cctc_v1.0.20` and `redcap_rsvc` `cctc_v1.0.23` (2026-12-22) move D.106.0100, 0200 and 0600 to rctf's `I select the User Right named "Data Resolution Workflow" and choose "<option>"` step: `cctc_v1.0.20` adds the `Data Resolution Workflow` mapping it needs (also offered upstream, vanderbilt-redcap/rctf#144). The CCTC `... named Data Resolution Workflow and choose ...` step and its `drwRights` type are removed from `noncore.js`.
+
+`redcap_rsvc` `cctc_v1.0.24` (2026-12-23) switches those D.106 steps to rctf's generic `I click on the radio labeled "<option>" in the row labeled "Data Resolution Workflow"` step, as Vanderbilt asked on vanderbilt-redcap/rctf#144 (closed). The `Data Resolution Workflow` mapping in rctf `cctc_v1.0.20` is no longer used by any feature.
 
 ### Table matching in the synced rctf
 

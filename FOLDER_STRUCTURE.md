@@ -230,7 +230,7 @@ GitHub-specific configuration: workflows, issue template, and CI documentation i
 | Package | Version | Purpose |
 |---------|---------|---------|
 | **rctf** | `CCTC-team/rctf#cctc_v1.0.20` | REDCap Cypress Test Framework (core step definitions) |
-| **redcap_rsvc** | `CCTC-team/redcap_rsvc#cctc_v1.0.23` | RSVC automated feature tests |
+| **redcap_rsvc** | `CCTC-team/redcap_rsvc#cctc_v1.0.24` | RSVC automated feature tests |
 | **@badeball/cypress-cucumber-preprocessor** | `^24.0.0` | Gherkin/Cucumber support for Cypress |
 | **adm-zip** | `^0.5.16` | ZIP file handling for test operations |
 
